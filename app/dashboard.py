@@ -143,11 +143,11 @@ def page_evaluation() -> None:
     if csv.exists():
         df = pd.read_csv(csv)
         pt = df[df["level"] == "fault_type"].groupby(["fault_type", "system"], as_index=False)["recall"].mean()
-        fig = px.bar(pt, x="recall", y="fault_type", color="system", barmode="group", orientation="h",
-                     color_discrete_map={"SilentBreak": COLORS["clean"], "Baseline": "#b0b4bb"},
+        fig = px.bar(pt, x="fault_type", y="recall", color="system", barmode="group",
+                     color_discrete_map={"SilentBreak": COLORS["clean"], "Baseline": "#8a8f98"},
                      labels={"recall": "Share of faults caught", "fault_type": ""},
                      title="Recall by fault type: SilentBreak vs a naive checker")
-        fig.update_layout(height=420, xaxis_tickformat=".0%", legend_title_text="")
+        fig.update_layout(height=420, yaxis_tickformat=".0%", legend_title_text="")
         st.plotly_chart(fig, use_container_width=True)
     st.markdown(md.read_text().replace("# SilentBreak evaluation", ""))
 
