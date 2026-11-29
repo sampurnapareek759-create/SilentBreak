@@ -1,7 +1,8 @@
 """Prefect workflow for daily batch ingestion.
 
 Defines the daily_ingest flow and CLI to orchestrate batch discovery,
-pre-load data profiling, resilient loading with retries, and logging.
+pre-load data profiling, resilient loading with retries, logging,
+and multi-layer anomaly detection (schema, drift, ML).
 """
 
 import argparse
@@ -9,6 +10,7 @@ import pandas as pd
 from prefect import flow, get_run_logger, task
 
 from src.config import active_batch_dir
+from src.detect.run import detect
 from src.ingest.load import load_batch, next_unloaded_date
 from src.profile.profiler import profile_batch
 
@@ -73,9 +75,28 @@ def report_task(batch_date: str, rows_loaded: int) -> None:
         )
 
 
+@task(name="detect")
+def detect_task(batch_date: str) -> dict | None:
+    """Run multi-layer anomaly detection and generate incident report for batch.
+
+    Args:
+        batch_date: Ingested batch date string.
+
+    Returns:
+        Synthesized incident dictionary or None.
+    """
+    logger = get_run_logger()
+    incident = detect(batch_date)
+    if incident and incident["finding_count"] > 0:
+        logger.warning(
+            f"Incident flagged for {batch_date} [{incident['severity'].upper()}]: {incident['summary']}"
+        )
+    return incident
+
+
 @flow(name="daily_ingest")
 def daily_ingest() -> str | None:
-    """Orchestrate loading the next available daily batch into DuckDB.
+    """Orchestrate loading the next available daily batch into DuckDB and running detection.
 
     Returns:
         The date string loaded, or None if no batches remain.
@@ -87,11 +108,16 @@ def daily_ingest() -> str | None:
         logger.info("All batches loaded")
         return None
 
-    # Profile runs BEFORE load, capturing metrics even for rejected batches
+    # 1. Profile runs BEFORE load, capturing metrics even for rejected batches
     profile_task(batch_date)
 
+    # 2. Resilient load into DuckDB
     rows_loaded = load_task(batch_date)
     report_task(batch_date, rows_loaded)
+
+    # 3. Anomaly detection (Schema, Drift, ML) and incident synthesis
+    detect_task(batch_date)
+
     return batch_date
 
 
