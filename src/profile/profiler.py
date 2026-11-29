@@ -118,6 +118,7 @@ def compute_column_metrics(
         is_numeric = pd.api.types.is_numeric_dtype(
             s.dtype
         ) and not pd.api.types.is_bool_dtype(s.dtype)
+        is_datetime = pd.api.types.is_datetime64_any_dtype(s.dtype)
 
         if is_numeric:
             kind = "numeric"
@@ -159,6 +160,26 @@ def compute_column_metrics(
                     "p50": p50,
                     "p75": p75,
                     "p95": p95,
+                    "distinct_count": None,
+                    "top_values": None,
+                }
+            )
+        elif is_datetime:
+            kind = "datetime"
+            column_profiles.append(
+                {
+                    "column": col,
+                    "kind": kind,
+                    "null_share": round(null_share, 6),
+                    "mean": None,
+                    "std": None,
+                    "min": None,
+                    "max": None,
+                    "p05": None,
+                    "p25": None,
+                    "p50": None,
+                    "p75": None,
+                    "p95": None,
                     "distinct_count": None,
                     "top_values": None,
                 }
