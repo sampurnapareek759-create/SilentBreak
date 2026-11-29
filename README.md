@@ -1,103 +1,137 @@
-# SilentBreak
+<div align="center">
 
-**Catches the data failures that don't crash anything, explains them in plain English, and keeps dashboards honest.**
+# 🛡️ SilentBreak
 
-A renamed column, prices suddenly divided by 1000, half a column gone empty, rows counted twice: none of these break a pipeline. They load fine, and every dashboard downstream quietly shows wrong numbers. SilentBreak profiles every daily batch, compares it with what normal looks like, flags what changed, names the broken column, and asks Gemini to explain the likely cause and fix.
+### Your pipeline didn't crash. Your numbers are still wrong.
+**SilentBreak catches silent data failures, names the broken column, and explains the cause with AI, before anyone trusts a bad dashboard.**
 
-![Overview](docs/overview.png)
+![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![DuckDB](https://img.shields.io/badge/DuckDB-FFF000?logo=duckdb&logoColor=black)
+![Prefect](https://img.shields.io/badge/Prefect-024DFD?logo=prefect&logoColor=white)
+![scikit--learn](https://img.shields.io/badge/scikit--learn-F7931E?logo=scikitlearn&logoColor=white)
+![Gemini](https://img.shields.io/badge/Gemini_API-8E75B2?logo=googlegemini&logoColor=white)
+![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?logo=streamlit&logoColor=white)
 
-## Results
+| 🎯 Recall | ✅ Precision | 🔕 False alarms | 📍 Right column named | 🤖 AI root cause correct |
+| :---: | :---: | :---: | :---: | :---: |
+| **94%** | **91%** | **3.7× fewer** than a naive checker | **100%** | **26 / 26** |
 
-Evaluated on about 123 injected faults per run, across 3 random seeds that were **not** used for tuning (thresholds were tuned on seed 42).
+</div>
 
-| System | Recall | Precision | F1 | False alarms per 100 clean days | Right column named |
-| --- | --- | --- | --- | --- | --- |
-| **SilentBreak** | **94.2%** | **91.2%** | **92.7%** | **2.6** | **100%** |
-| Naive checker (compares with yesterday) | 54.5% | 62.0% | 58.0% | 9.7 | n/a |
+---
+
+## 🔍 The problem
+
+Data pipelines rarely fail loudly. They fail **silently**: the file loads, the job is green, and the dashboard is wrong.
+
+| What happened upstream | What the pipeline did | What the dashboard showed |
+| --- | --- | --- |
+| Prices sent in thousands instead of reais | Loaded fine ✅ | Revenue down **99.9%** |
+| `customer_state` column dropped | Loaded fine ✅ | Regional map **empty** |
+| Same rows sent twice | Loaded fine ✅ | Sales up **32%** |
+| 87% of payments relabelled "voucher" | Loaded fine ✅ | Payment mix **flipped** |
+
+SilentBreak was tested on exactly these failures, injected 120+ times per run in 8 different ways.
+
+## ✨ What it does
+
+1. **Learns normal:** writes a health card for every daily batch (row count, nulls, percentiles, top categories).
+2. **Spots what changed,** in three layers:
+   - 🧱 **Schema rules:** missing, renamed and retyped columns
+   - 📊 **Statistics:** median-shift ratio, Kolmogorov–Smirnov, Population Stability Index, null and duplicate jumps, row count
+   - 🌲 **Isolation Forest:** a machine-learning backstop for unusual combinations
+3. **Raises an incident** that names the broken column.
+4. **Explains it with Gemini:** likely cause, confidence, impacted dashboards, suggested fix, and checks before release.
+
+## 📸 See it
+
+| Pipeline health | AI root-cause explanation |
+| :---: | :---: |
+| ![Overview](docs/overview.png) | ![Incident](docs/incident.png) |
+| **The evidence** | **Proof it works** |
+| ![Evidence](docs/evidence.png) | ![Evaluation](docs/evaluation.png) |
+
+## 📈 Results
+
+Measured on 3 random seeds that were **never used for tuning** (thresholds were tuned on seed 42). About 123 faults per seed, fault rate 25%.
+
+| | SilentBreak | Naive checker (compares with yesterday) |
+| --- | :---: | :---: |
+| Recall | **94.2%** | 54.5% |
+| Precision | **91.2%** | 62.0% |
+| F1 | **92.7%** | 58.0% |
+| False alarms per 100 clean days | **2.6** | 9.7 |
 
 | Fault type | SilentBreak | Naive checker |
-| --- | --- | --- |
-| Unit change (×100, ÷1000) | 100% | 6% |
-| Type change (number → text) | 100% | 10% |
-| Category drift | 97% | 8% |
-| Partial batch | 100% | 96% |
-| Rename / drop column | 100% | 100% |
-| Null spike | 91% | 100% |
-| Duplicate rows | 60% | 7% |
+| --- | :---: | :---: |
+| Unit change (×100, ÷1000) | **100%** | 6% |
+| Type change (number → text) | **100%** | 10% |
+| Category drift | **97%** | 8% |
+| Partial batch | **100%** | 96% |
+| Renamed / dropped column | **100%** | 100% |
+| Null spike | **91%** | 100% |
+| Duplicate rows | **60%** | 7% |
 
-Gemini's root-cause explanations named the correct fault type for **26 of 26** detected incidents tested.
-
-![Evaluation](docs/evaluation.png)
-
-## How it works
+## 🏗️ Architecture
 
 ```mermaid
 flowchart LR
-    A[Daily batch] --> B[Fault injector<br/>for evaluation]
-    B --> C[Profiler<br/>health card per batch]
-    C --> D[Load into DuckDB<br/>reject schema-breaking batches]
-    C --> E[Detection]
-    E --> E1[Schema rules<br/>missing, renamed, retyped columns]
-    E --> E2[Statistical drift<br/>median shift, KS, PSI, nulls, row count]
-    E --> E3[Isolation Forest<br/>backstop]
-    E1 & E2 & E3 --> F[Incident<br/>with broken column]
-    F --> G[Gemini explanation<br/>cause, impact, fix]
-    F --> H[Streamlit dashboard]
-    G --> H
+    A[Daily batch] --> P[Profiler<br/>health card]
+    P --> L[DuckDB<br/>idempotent load]
+    P --> D{Detection}
+    D --> S[Schema rules]
+    D --> T[Statistical drift]
+    D --> M[Isolation Forest]
+    S & T & M --> I[Incident<br/>+ broken column]
+    I --> G[Gemini<br/>cause, impact, fix]
+    I --> UI[Streamlit dashboard]
+    G --> UI
+    F[Fault injector<br/>+ ground truth] -.-> A
+    F -.-> E[Evaluation<br/>precision / recall]
 ```
 
-1. **Pipeline:** the Olist e-commerce dataset (about 112k order items) is split into 599 daily batches and loaded by a Prefect flow into DuckDB. Loading is idempotent: reloading a day never duplicates rows.
-2. **Fault injector:** breaks 25% of batches in 8 realistic ways and logs exactly what it did (the ground truth).
-3. **Profiler:** writes a health card for every batch (row count, null share, percentiles, top categories), before loading, so even rejected batches are profiled.
-4. **Detection, in three layers:**
-   - **Schema:** missing, new and retyped columns, plus rename detection (a vanished column and a new one with matching values).
-   - **Statistics:** median-shift ratio (catches unit changes), Kolmogorov–Smirnov test, Population Stability Index on low-cardinality columns, null and duplicate jumps, and row count against a 28-day baseline.
-   - **Isolation Forest:** trained on recent clean batches, flags only below the 1st percentile of normal scores.
-5. **Explanation:** Gemini receives the findings, today's stats against normal, and sample rows, and returns JSON (cause, confidence, fault type, impact, fix, checks). Results are cached per incident, with a template fallback if the API is unavailable.
+Orchestrated with **Prefect**, stored in **DuckDB**, built on the [Olist e-commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) (112k order items, split into 599 daily batches).
 
-![Incident explanation](docs/incident.png)
+## 🧠 Engineering decisions
 
-## Design decisions
+- **Measured, not assumed:** every check is scored against injected ground truth, reported on unseen seeds to avoid overfitting.
+- **From 134 false alarms to 4:** the first version flagged nearly every day because Population Stability Index treated ID columns as categories, and small daily samples made state counts noisy. Restricting it to low-cardinality columns, grouping rare values and using a 28-day baseline fixed this with recall unchanged.
+- **Loud failures rejected, silent ones flagged:** schema-breaking batches are rejected at load with the reason logged, so the pipeline never crashes.
+- **The LLM explains, it never edits data:** answers are validated JSON, cached per incident, with a template fallback when the API is down.
 
-- **Measure before trusting.** Every check is scored against injected ground truth, and reported on seeds never used for tuning.
-- **Cutting alert fatigue.** The first version raised 134 false alarms in 200 days, because Population Stability Index treated ID columns as categories and small daily samples made state counts noisy. Restricting it to low-cardinality columns, grouping rare values, and using a 28-day baseline cut false alarms to 4 with recall unchanged.
-- **Profiles, not raw data.** Detection compares compact per-batch profiles, so it stays fast and works on any column without hand-written rules.
-- **The LLM explains, it never edits data.** Explanations are cached, validated as JSON, and fall back to a template when the API fails.
+## 🚧 Limitations and roadmap
 
-## Limitations and next steps
+- [ ] **Duplicate rows (60%):** add a key-based check on `order_id` + `order_item_id`.
+- [ ] **Seasonality:** the real Black Friday 2017 spike is flagged as a medium incident; add holiday and weekday awareness.
+- [ ] **Any dataset:** move dataset-specific settings into a config file and validate on a second dataset.
+- [ ] **Quarantine and approve-to-release:** hold flagged batches until a human approves a fix.
+- [ ] **Live demo:** deploy the dashboard with a "simulate next day" button.
 
-- **Duplicate rows (60% recall):** add a key-based check, since the same `order_id` and `order_item_id` should never appear twice.
-- **Seasonality:** the real Black Friday spike (November 2017) is flagged as a medium incident. Add holiday and weekday awareness.
-- **Dataset-specific wiring:** detection works on any columns, but ingestion and fault injection are configured for Olist. Next: a config file per dataset and validation on a second dataset.
-- **No quarantine yet:** flagged batches are reported but still loaded. Next: hold them back until a human approves a fix.
-
-## Run it yourself
+## ▶️ Run it
 
 ```bash
-git clone https://github.com/sampurnapareek759-create/SilentBreak.git
-cd SilentBreak
+git clone https://github.com/sampurnapareek759-create/SilentBreak.git && cd SilentBreak
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env            # add GEMINI_API_KEY and GEMINI_MODEL
+cp .env.example .env     # add GEMINI_API_KEY and GEMINI_MODEL
 ```
 
-Download the [Olist Brazilian E-Commerce dataset](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) into `data/raw/`, then:
+Put the Olist CSVs in `data/raw/`, start `prefect server start` in a second terminal, then:
 
 ```bash
-prefect server start                                 # in a second terminal
-python -m src.ingest.make_batches                    # 599 daily batches
-python -m src.faults.inject --rate 0.25 --seed 42    # break 25% of them
-python -m src.ingest.flow --days 600                 # load + profile
-python -m src.detect.run --all                       # detect incidents
-python -m src.explain.llm --all --limit 30           # Gemini explanations
-python -m src.eval.evaluate                          # evaluation report
-streamlit run app/dashboard.py                       # dashboard
-pytest                                               # tests
+python -m src.ingest.make_batches                   # 599 daily batches
+python -m src.faults.inject --rate 0.25 --seed 42   # break 25% of them
+python -m src.ingest.flow --days 600                # load + profile
+python -m src.detect.run --all                      # detect incidents
+python -m src.explain.llm --all --limit 30          # Gemini explanations
+python -m src.eval.evaluate                         # evaluation report
+streamlit run app/dashboard.py                      # dashboard
 ```
 
-## Tech stack
-
-Python · DuckDB · Prefect · pandas · SciPy · scikit-learn · Google Gemini API · Streamlit · Plotly · pytest
-
 ---
-Built by [Sampurna Pareek](https://www.linkedin.com/in/sampurna-pareek-49063b32a), B.Tech IT, SKIT Jaipur.
+
+<div align="center">
+
+Built by **[Sampurna Pareek](https://www.linkedin.com/in/sampurna-pareek-49063b32a)**, B.Tech IT, SKIT Jaipur
+
+</div>
